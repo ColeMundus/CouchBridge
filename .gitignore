@@ -1,0 +1,16 @@
+/build/
+/dist/
+*.apk
+*.idsig
+*.jks
+*.p12
+*.pem
+*.keystore
+*.key
+*.env
+__pycache__/
+*.pyc
+.venv/
+.ruff_cache/
+.pytest_cache/
+config.json
