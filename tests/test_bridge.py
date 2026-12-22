@@ -1,9 +1,10 @@
 import io
+import re
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from couchbridge import player, relay, setup, tv
+from couchbridge import keyboard, relay, setup, tv
 
 SAMPLE = """    TvInputHardwareInfo {id=37, type=9, hdmi_port=2, cable_connection_status=2}
     TvInputHardwareInfo {id=42, type=9, hdmi_port=4, cable_connection_status=2}
@@ -18,7 +19,6 @@ SAMPLE = """    TvInputHardwareInfo {id=37, type=9, hdmi_port=2, cable_connectio
   mCurrentFocus=Window{deadcafe u0 vendor/com.vendor.Player}
 """
 CFG = dict(serial="test", input="vendor/.Video/HW37", window="vendor/com.vendor.Player")
-TARGET = ("browser", "122", 317)
 
 
 class SourceTests(unittest.TestCase):
@@ -49,7 +49,6 @@ class SourceTests(unittest.TestCase):
         with (
             patch.object(tv, "shell", return_value=SAMPLE),
             patch.object(tv, "adb", return_value=SAMPLE),
-            patch("builtins.input", return_value=""),
         ):
             self.assertEqual(setup.calibrate("test")["port"], 2)
 
@@ -59,7 +58,6 @@ class SourceTests(unittest.TestCase):
             patch.object(
                 tv, "session", return_value=tv.Session("example/.Cast", CFG["window"])
             ),
-            patch("builtins.input", return_value=""),
         ):
             with self.assertRaises(ValueError):
                 setup.calibrate("test")
@@ -83,82 +81,84 @@ class SourceTests(unittest.TestCase):
                 {"abc": "Example TV", "192.0.2.1:12345": "Wireless debugging"},
             )
 
+    def test_legacy_adb(self):
+        with (
+            patch.object(tv, "discover", return_value={"abc": "Test TV"}),
+            patch.object(tv, "adb", return_value="connect HOST[:PORT]"),
+            patch.object(setup, "menu", return_value=[0]) as menu,
+        ):
+            self.assertEqual(setup.select_tv(), "abc")
+            menu.assert_called_once_with(["Test TV  (abc)", "Enter a TV address"])
+
     def test_timeout(self):
         with patch.object(tv, "adb", side_effect=TimeoutError):
             self.assertFalse(tv.matches(CFG))
 
 
+class MappingTests(unittest.TestCase):
+    def test_defaults_and_tv_agree(self):
+        source = Path("tv/Remote.java").read_text()
+        self.assertEqual(
+            set(re.findall(r'return "([A-Z_]+)"', source)), keyboard.BUTTONS
+        )
+        text = Path("keys.conf").read_text()
+        self.assertEqual(
+            set(keyboard.parse(re.sub(r"^# (?=[A-Z_]+ =)", "", text, flags=re.M))),
+            keyboard.BUTTONS,
+        )
+        self.assertEqual(keyboard.parse(text)["OK"], ["Return"])
+
+    def test_config(self):
+        self.assertEqual(
+            keyboard.parse(
+                "back = Alt+Left # Go back\n# OK = Return\nRED = ctrl+Shift+T"
+            ),
+            {"BACK": ["Alt_L", "Left"], "RED": ["Control_L", "Shift_L", "t"]},
+        )
+
+    def test_invalid(self):
+        for line in [
+            "OK",
+            "OK = ",
+            "OK = nope",
+            "OK = do+F1",
+            "OK = Ctrl+ctrl+t",
+            "POWER = q",
+            "BACK = F1\nback = F2",
+            "OK = x && echo fail",
+        ]:
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                keyboard.parse(line)
+
+
 class ProtocolTests(unittest.TestCase):
     def exchange(
-        self,
-        source=True,
-        focus=TARGET,
-        reply=b"SEND\n",
-        testing=False,
-        key=b"OK",
-        cfg=CFG,
+        self, active=True, mapped=True, reply=b"SEND\n", testing=False, button=b"OK"
     ):
         conn = Mock()
-        stream = io.BytesIO(b"KEY " + key + b"\n" + reply)
-        with (
-            patch.object(tv, "matches", return_value=source),
-            patch.object(player, "foreground", return_value=focus),
-            patch.object(player, "send") as emit,
-            ThreadPoolExecutor(1) as pool,
-        ):
-            result = relay.handle(conn, stream, cfg, pool, testing)
-            return conn.sendall.call_args.args[0], emit.call_args, result
+        keys = Mock()
+        keys.prepare.return_value = "stroke" if mapped else None
+        stream = io.BytesIO(b"KEY " + button + b"\n" + reply)
+        with patch.object(tv, "matches", return_value=active):
+            result = relay.handle(conn, stream, CFG, None if testing else keys)
+        return conn.sendall.call_args.args[0], keys.send.call_args, result
 
     def test_approved(self):
         answer, sent, _ = self.exchange()
         self.assertEqual(answer, b"ALLOW\n")
-        self.assertEqual(sent.args, (TARGET, "OK"))
+        self.assertEqual(sent.args, ("stroke",))
 
     def test_cancel(self):
         self.assertIsNone(self.exchange(reply=b"DROP\n")[1])
 
     def test_probe_consumes_without_typing(self):
-        self.assertEqual(
-            self.exchange(testing=True, focus=None), (b"ALLOW\n", None, "OK")
-        )
+        self.assertEqual(self.exchange(testing=True), (b"ALLOW\n", None, True))
+        self.assertEqual(self.exchange(testing=True, button=b"RIGHT")[0], b"PASS\n")
 
-    def test_input_change_and_background(self):
-        self.assertEqual(self.exchange(source=False), (b"PASS\n", None, None))
-        self.assertEqual(self.exchange(focus=None), (b"PASS\n", None, None))
+    def test_pass_to_tv(self):
+        for kwargs in (dict(active=False), dict(mapped=False)):
+            self.assertEqual(self.exchange(**kwargs), (b"PASS\n", None, None))
 
-    def test_remote_cannot_send_custom_commands(self):
-        for key in (b"POWER", b"HOME", b"a", b"Ctrl+Alt+T", b"VOLUME_UP"):
-            with self.assertRaises(ConnectionError):
-                self.exchange(key=key)
-
-    def test_remap(self):
-        config = dict(CFG, bindings={"browser": {"OK": "TOGGLE", "LEFT": "OFF"}})
-        self.assertEqual(self.exchange(cfg=config)[1].args, (TARGET, "TOGGLE"))
-        self.assertEqual(
-            self.exchange(key=b"LEFT", cfg=config), (b"PASS\n", None, None)
-        )
-
-    def test_focus_changed_before_delivery(self):
-        with (
-            patch.object(player, "foreground", return_value=("browser", "123", 317)),
-            patch.object(player, "run") as run,
-        ):
-            self.assertFalse(player.send(TARGET, "OK"))
-            run.assert_not_called()
-
-    def test_ignores_dialog_or_shell(self):
-        for props in (
-            'WM_CLASS(STRING) = "x", "xterm"',
-            'WM_CLASS(STRING) = "gl", "mpv"\n_NET_WM_WINDOW_TYPE_DIALOG',
-        ):
-            with patch.object(
-                player,
-                "run",
-                side_effect=["117", props + "\n_NET_WM_PID(CARDINAL) = 234"],
-            ):
-                self.assertIsNone(player.foreground())
-
-    def test_protocol_truncation(self):
-        for line in (b"", b"KEY OK", b"x" * 1200 + b"\n"):
-            with self.assertRaises(ConnectionError):
-                tv.receive(io.BytesIO(line))
+    def test_late(self):
+        with patch.object(relay.time, "monotonic", side_effect=[0, 0.28]):
+            self.assertEqual(self.exchange(), (b"PASS\n", None, None))

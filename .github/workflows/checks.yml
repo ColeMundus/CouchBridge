@@ -6,37 +6,19 @@ on:
 permissions:
   contents: read
 jobs:
-  desktop:
+  test:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7
-      - name: Test routing and TV profiles
-        run: python3 -B -m unittest discover -s tests -v
-      - name: Install X11 test dependencies
-        run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 xdotool x11-utils xfonts-base xfwm4 xvfb xauth dbus-x11 mpv
-      - name: Exercise mpv and the focus check on a virtual desktop
-        run: |
-          export PATH=/usr/bin:$PATH
-          ./tests/desktop.sh
-  package:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v7
-      - name: Compile TV app with temporary signing material
+      - name: Build the TV app and Debian package
         run: |
           COUCHBRIDGE_SIGNING_DIR="$RUNNER_TEMP/signing" ./tv/build.sh
-      - name: Validate clean installation
+          ./scripts/package.sh
+      - name: Install with dependencies
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -y --no-install-recommends adb python3-gi gir1.2-gtk-3.0 xdotool x11-utils
-          ./scripts/package.sh
-          export HOME="$RUNNER_TEMP/fresh home"
-          cd "$RUNNER_TEMP"
-          tar -xzf "$GITHUB_WORKSPACE"/dist/*.tar.gz
-          cd couchbridge-*-linux-x11
-          ./install.sh --no-setup
-          "$HOME/.local/bin/couchbridge" --version
+          sudo apt-get install -y --no-install-recommends ./dist/*.deb xvfb xauth
+          /usr/bin/couchbridge --version
+      - name: Test remote input on a virtual X11 desktop
+        run: COUCHBRIDGE_TEST_X11=1 xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -v

@@ -14,3 +14,4 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 config.json
+tv.json

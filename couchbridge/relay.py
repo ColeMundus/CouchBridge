@@ -1,85 +1,61 @@
-"""Bounded key handoff. The TV has final say on whether a key was consumed."""
+"""Only consume a remote press when the selected HDMI input is active."""
 
 import logging
 import time
-from concurrent.futures import ThreadPoolExecutor
 
-from . import player, tv
-
-
-def action(config, target, button):
-    if not target or button not in player.BASE:
-        return None
-    mode = target[0]
-    if mode not in player.MAPS:
-        return None
-    mapped = config.get("bindings", {}).get(mode, {}).get(button, button)
-    return mapped if mapped in player.MAPS[mode] else None
+from . import tv
 
 
-def handle(conn, stream, cfg, pool, testing=False):
+def handle(conn, stream, cfg, keyboard):
     line = tv.receive(stream)
     start = time.monotonic()
     if line == "PING":
-        ready = (testing or player.foreground() is not None) and tv.matches(cfg)
-        conn.sendall(b"READY\n" if ready else b"IDLE\n")
+        conn.sendall(b"READY\n" if tv.matches(cfg) else b"IDLE\n")
         return
-    kind, _, key = line.partition(" ")
-    if kind != "KEY" or key not in player.BASE:
+    kind, _, button = line.partition(" ")
+    if kind != "KEY":
         raise ConnectionError("Unexpected remote message")
-    check = pool.submit(tv.matches, cfg)
-    target = None if testing else player.foreground()
-    mapped = key if testing else action(cfg, target, key)
-    allowed = check.result() and mapped and time.monotonic() - start < 0.27
+    try:
+        stroke = button == "OK" if keyboard is None else keyboard.prepare(button)
+    except (OSError, ValueError) as exc:
+        logging.warning("%s", exc)
+        stroke = None
+    allowed = stroke and tv.matches(cfg) and time.monotonic() - start < 0.27
     conn.sendall(b"ALLOW\n" if allowed else b"PASS\n")
-    reply = tv.receive(stream)
-    if reply not in ("SEND", "DROP"):
-        raise ConnectionError("Unexpected remote reply")
-    if allowed and reply == "SEND" and time.monotonic() - start < 0.36:
-        if testing:
-            return key
-        player.send(target, mapped)
+    # The TV cancels late replies. Never replay a press after a timeout.
+    if tv.receive(stream) == "SEND" and allowed and time.monotonic() - start < 0.36:
+        if keyboard is None:
+            return True
+        keyboard.send(stroke)
 
 
-def serve(cfg, testing=False):
+def serve(cfg, keyboard=None):
     tv.reconnect(cfg)
-    with (
-        tv.companion(cfg["serial"]) as (conn, stream, remotes),
-        ThreadPoolExecutor(1) as pool,
-    ):
-        chosen = [token for token in cfg["remotes"] if token in remotes]
+    with tv.companion(cfg["serial"]) as (conn, stream, remotes):
+        chosen = [r for r in cfg["remotes"] if r in remotes]
         if not chosen:
-            raise ConnectionError(
-                "Selected remote not connected. Wake it and run setup if necessary."
-            )
+            raise ConnectionError("Wake the selected remote or run couchbridge setup.")
         conn.sendall(("USE " + ",".join(chosen) + "\n").encode("ascii"))
-        logging.info("TV companion connected")
-        if testing:
-            print(
-                "Switch to the selected HDMI input. Press OK within 35 seconds to test. No PC keys will be sent.",
-                flush=True,
-            )
+        if keyboard is None:
+            print("Press OK on the TV remote to finish setup.", flush=True)
+        else:
+            print(f"Connected on HDMI {cfg['port']}. Press Ctrl+C to stop.", flush=True)
         end = time.monotonic() + 35
         while True:
-            key = handle(conn, stream, cfg, pool, testing)
-            if testing:
-                if key:
-                    print("Received", key, flush=True)
-                    if key == "OK":
-                        return
-                if time.monotonic() > end:
-                    raise TimeoutError(
-                        "No OK received. Check HDMI, the selected remote and TV menus."
-                    )
+            if handle(conn, stream, cfg, keyboard):
+                return
+            if keyboard is None and time.monotonic() > end:
+                raise TimeoutError(
+                    "No OK received. Check the HDMI input and selected remote."
+                )
 
 
-def run(cfg):
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+def run(cfg, keyboard):
     delay = 1
     while True:
         start = time.monotonic()
         try:
-            serve(cfg)
+            serve(cfg, keyboard)
         except (OSError, ValueError) as exc:
             if time.monotonic() - start > 10:
                 delay = 1

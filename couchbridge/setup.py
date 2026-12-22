@@ -32,10 +32,17 @@ def endpoint(prompt):
 
 
 def select_tv():
-    print("Enable developer options and wireless or network debugging on your TV.")
+    print("Enable wireless or network debugging on your TV. Use a trusted network.")
     devices = tv.discover()
     choices = [f"{model}  ({key})" for key, model in devices.items()]
-    choices += ["Enter a TV address", "Pair using a wireless debugging code"]
+    choices.append("Enter a TV address")
+    if re.search(r"^\s*pair ", tv.adb("help"), re.M):
+        choices.append("Pair using a wireless debugging code")
+    else:
+        print(
+            "This ADB supports direct connections. For pairing codes, update Android platform-tools."
+        )
+
     index = menu(choices)[0]
     if index < len(devices):
         serial = list(devices)[index]
@@ -55,10 +62,6 @@ def select_tv():
 
 
 def calibrate(serial):
-    print(
-        "Switch your TV to the HDMI port showing this computer and close all TV menus."
-    )
-    input("When you see this terminal on the TV, press Enter > ")
     dump = tv.shell(serial, "dumpsys", "tv_input")
     candidates = tv.ports(dump)
     current = tv.session(serial)
@@ -68,14 +71,12 @@ def calibrate(serial):
         )
     port = next(n for n, value in candidates.items() if current.source == value)
     print(f"Detected HDMI {port} with {current.window}.")
-    if input("Use this input? [Y/n] ").strip().lower() not in ("", "y", "yes"):
-        raise ValueError("Setup cancelled. Switch inputs and run setup again.")
     if tv.session(serial) != current:
         raise ValueError("The TV changed input or focus during setup. Run setup again.")
     return {"port": port, "window": current.window, "input": current.source}
 
 
-def setup(apk, previous):
+def setup(apk):
     serial = select_tv()
     device = tv.identity(serial)
     if not re.fullmatch("[a-fA-F0-9]{1,32}", device):
@@ -96,7 +97,7 @@ def setup(apk, previous):
         raise ValueError("No installation requested.")
     if not Path(apk).is_file():
         raise ValueError(
-            "Companion APK missing. Use the release bundle or build the APK first."
+            "Companion APK missing. Reinstall CouchBridge or build the APK first."
         )
     print(tv.adb("-s", serial, "install", "-r", str(apk), timeout=90))
     if tv.shell(serial, "getprop", "ro.product.manufacturer").lower() == "tcl":
@@ -119,9 +120,9 @@ def setup(apk, previous):
         tv.shell(serial, "am", "start", "-a", "android.settings.ACCESSIBILITY_SETTINGS")
     except OSError:
         print("Open Accessibility manually on the TV.")
-    input("Return to the PC HDMI input, wake the remote, then press Enter here > ")
+    input("Switch to the PC HDMI input, close TV menus, then press Enter here > ")
     time.sleep(0.5)
-    with tv.companion(serial) as (conn, stream, remotes):
+    with tv.companion(serial) as (conn, _, remotes):
         conn.sendall(b"QUIT\n")
     if not remotes:
         raise ValueError(
@@ -133,7 +134,6 @@ def setup(apk, previous):
         "device": device,
         "serial": serial,
         "remotes": [list(remotes)[i] for i in selected],
-        "bindings": previous.get("bindings", {}),
     }
     config.update(calibrate(serial))
     return config

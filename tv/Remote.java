@@ -137,15 +137,20 @@ public final class Remote extends AccessibilityService {
             case KEYCODE_DPAD_RIGHT: return "RIGHT";
             case KEYCODE_ENTER: case KEYCODE_DPAD_CENTER: case KEYCODE_BUTTON_A: return "OK";
             case KEYCODE_BACK: case KEYCODE_ESCAPE: case KEYCODE_BUTTON_B: return "BACK";
-            case KEYCODE_MEDIA_PLAY_PAUSE: return "TOGGLE";
+            case KEYCODE_MEDIA_PLAY_PAUSE: return "PLAY_PAUSE";
             case KEYCODE_MEDIA_PAUSE: return "PAUSE";
             case KEYCODE_MEDIA_PLAY: return "PLAY";
-            case KEYCODE_MEDIA_REWIND: return "REW";
-            case KEYCODE_MEDIA_FAST_FORWARD: return "FF";
+            case KEYCODE_MEDIA_REWIND: return "REWIND";
+            case KEYCODE_MEDIA_FAST_FORWARD: return "FAST_FORWARD";
             case KEYCODE_MEDIA_NEXT: return "NEXT";
-            case KEYCODE_MEDIA_PREVIOUS: return "PREV";
-            case KEYCODE_CHANNEL_UP: return "PGUP";
-            case KEYCODE_CHANNEL_DOWN: return "PGDN";
+            case KEYCODE_MEDIA_PREVIOUS: return "PREVIOUS";
+            case KEYCODE_CHANNEL_UP: return "CHANNEL_UP";
+            case KEYCODE_CHANNEL_DOWN: return "CHANNEL_DOWN";
+            case KEYCODE_MENU: return "MENU";
+            case KEYCODE_PROG_RED: return "RED";
+            case KEYCODE_PROG_GREEN: return "GREEN";
+            case KEYCODE_PROG_YELLOW: return "YELLOW";
+            case KEYCODE_PROG_BLUE: return "BLUE";
             default: return null;
         }
     }
