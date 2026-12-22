@@ -1,28 +1,39 @@
 name: Checks
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
-  preview:
+  desktop:
     runs-on: ubuntu-24.04
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - name: Test routing and TV profiles
         run: python3 -B -m unittest discover -s tests -v
       - name: Install X11 test dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends adb python3-gi gir1.2-gtk-3.0 xdotool x11-utils x11-apps xfwm4 xvfb xauth dbus-x11 mpv
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 xdotool x11-utils xfonts-base xfwm4 xvfb xauth dbus-x11 mpv
       - name: Exercise mpv and the focus check on a virtual desktop
         run: |
           export PATH=/usr/bin:$PATH
           ./tests/desktop.sh
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
       - name: Compile TV app with temporary signing material
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
           COUCHBRIDGE_SIGNING_DIR="$RUNNER_TEMP/signing" ./tv/build.sh
       - name: Validate clean installation
         run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -y --no-install-recommends adb python3-gi gir1.2-gtk-3.0 xdotool x11-utils
           ./scripts/package.sh
           export HOME="$RUNNER_TEMP/fresh home"
           cd "$RUNNER_TEMP"
