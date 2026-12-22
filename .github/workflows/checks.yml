@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Test routing and TV profiles
         run: python3 -B -m unittest discover -s tests -v
       - name: Install X11 test dependencies
@@ -25,10 +25,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Compile TV app with temporary signing material
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
           COUCHBRIDGE_SIGNING_DIR="$RUNNER_TEMP/signing" ./tv/build.sh
       - name: Validate clean installation
         run: |
