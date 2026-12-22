@@ -12,10 +12,22 @@ if [[ "${1:-}" != --inside ]]; then
 fi
 test -d "$CB_TEST" && [[ "$DISPLAY" != :0 ]] || exit 1
 xfwm4 --compositor=off >"$CB_TEST/wm.log" 2>&1 &
-sleep 1
+for _ in {1..120}; do
+    if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; then break; fi
+    sleep .1
+done
+if ! xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; then
+    cat "$CB_TEST/wm.log"
+    exit 1
+fi
 mpv --no-config --no-terminal --ao=null --pause --force-window --vo=x11 --input-ipc-server="$CB_TEST/mpv.sock" --fullscreen 'av://lavfi:testsrc=size=320x180:rate=12' &
 mpvpid=$!
-sleep 1
+if ! timeout 12 xdotool search --onlyvisible --sync --class '^mpv$' windowactivate --sync; then
+    cat "$CB_TEST/wm.log"
+    xwininfo -root -tree
+    exit 1
+fi
+xprop -id "$(xdotool getactivewindow)" WM_CLASS _NET_WM_PID
 python3 -B - <<'PY'
 import json, os, socket, subprocess, time
 from couchbridge import player
@@ -24,8 +36,12 @@ s.connect(os.environ['CB_TEST']+'/mpv.sock')
 def paused():
     s.sendall(b'{"command":["get_property","pause"]}\n')
     return json.loads(s.recv(1024).splitlines()[0])['data']
-target=player.foreground()
-assert target and target[0]=='mpv' and paused()
+for _ in range(60):
+    target=player.foreground()
+    if target and target[0]=='mpv':break
+    time.sleep(.05)
+assert target and target[0]=='mpv', target
+assert paused()
 assert player.send(target,"OK")
 time.sleep(.2)
 assert not paused()
@@ -33,7 +49,7 @@ assert player.send(target,"TOGGLE")
 time.sleep(.2)
 assert paused()
 other=subprocess.Popen(['xmessage','Focus guard test'])
-time.sleep(.35)
+subprocess.run(["timeout","8","xdotool","search","--onlyvisible","--sync","--class","^Xmessage$","windowactivate","--sync"],check=True)
 assert not player.foreground()
 assert not player.send(target,"OK")
 other.terminate()

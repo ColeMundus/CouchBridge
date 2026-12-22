@@ -12,7 +12,7 @@ jobs:
       - name: Install X11 test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends adb python3-gi gir1.2-gtk-3.0 xdotool x11-utils xfwm4 xvfb xauth dbus-x11 mpv
+          sudo apt-get install -y --no-install-recommends adb python3-gi gir1.2-gtk-3.0 xdotool x11-utils x11-apps xfwm4 xvfb xauth dbus-x11 mpv
       - name: Exercise mpv and the focus check on a virtual desktop
         run: |
           export PATH=/usr/bin:$PATH
